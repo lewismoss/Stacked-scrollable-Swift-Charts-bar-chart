@@ -2,32 +2,55 @@ import SwiftUI
 import Charts
 
 // MARK: - Data Model
+
+// 1. Define categories for the stack
+enum HealthCategory: String, CaseIterable, Plottable {
+    case rest = "Rest"
+    case active = "Active"
+    case intense = "Intense"
+    
+    var color: Color {
+        switch self {
+        case .rest: return Color.blue
+        case .active: return Color.green
+        case .intense: return Color.pink
+        }
+    }
+}
+
 struct HealthDataPoint: Identifiable, Equatable {
     let id = UUID()
     let date: Date
     let value: Double
+    let category: HealthCategory // 2. Add category to model
 }
 
 // MARK: - Main View
 struct ContentView: View {
-    // 1. Segmented Control State
     @State private var selectedTimeRange = "W"
-    let timeRanges = ["W", "M", "6M", "Y"] // Removed "D" as we only have daily data
+    let timeRanges = ["W", "M", "6M", "Y"]
     
-    // 2. Scroll State (Anchor date at the start of the screen)
     @State private var scrollPosition: Date = Date()
     
-    // 3. Mock Data (Generates 365 days of random data for better zooming context)
+    // 3. Mock Data: Generates 3 points per day (Stacked)
     let data: [HealthDataPoint] = {
         var points: [HealthDataPoint] = []
         let calendar = Calendar.current
         let today = Date()
         
-        // Generate 1 year of data
         for i in 0..<365 {
             if let date = calendar.date(byAdding: .day, value: -i, to: today) {
-                let randomValue = Double.random(in: 40...120)
-                points.append(HealthDataPoint(date: date, value: randomValue))
+                // Generate a point for each category for the same day
+                for cat in HealthCategory.allCases {
+                    // Random values customized per category for realism
+                    let val: Double
+                    switch cat {
+                    case .rest: val = Double.random(in: 20...50)
+                    case .active: val = Double.random(in: 10...40)
+                    case .intense: val = Double.random(in: 5...25)
+                    }
+                    points.append(HealthDataPoint(date: date, value: val, category: cat))
+                }
             }
         }
         return points.sorted { $0.date < $1.date }
@@ -50,7 +73,7 @@ struct ContentView: View {
                 
                 // MARK: Average & Date Info
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("AVERAGE")
+                    Text("AVERAGE BASDAI")
                         .font(.caption)
                         .foregroundStyle(.gray)
                         .fontWeight(.semibold)
@@ -59,9 +82,6 @@ struct ContentView: View {
                         Text("\(Int(currentAverage))")
                             .font(.system(size: 38, weight: .regular))
                             .foregroundStyle(.white)
-                        Text("ms")
-                            .foregroundStyle(.gray)
-                            .fontWeight(.semibold)
                     }
                     
                     Text(currentDateRangeString)
@@ -77,10 +97,29 @@ struct ContentView: View {
                             x: .value("Date", point.date, unit: .day),
                             y: .value("Value", point.value)
                         )
-                        .foregroundStyle(Color.pink)
-                        // Dynamic corner radius based on zoom level (bars get thin in Year view)
-                        .cornerRadius(selectedTimeRange == "Y" ? 0 : 4)
+                        // 4. This enables the Stacking & Legend
+                        .foregroundStyle(by: .value("Type", point.category))
+                        .cornerRadius(selectedTimeRange == "Y" ? 0 : 2)
                     }
+                }
+                // 5. Custom Color Mapping & Legend Setup
+                .chartForegroundStyleScale([
+                    HealthCategory.rest: HealthCategory.rest.color,
+                    HealthCategory.active: HealthCategory.active.color,
+                    HealthCategory.intense: HealthCategory.intense.color
+                ])
+                .chartLegend(position: .top, alignment: .leading, spacing: 20) {
+                    HStack {
+                        ForEach(HealthCategory.allCases, id: \.self) { cat in
+                            HStack(spacing: 4) {
+                                Circle().fill(cat.color).frame(width: 8, height: 8)
+                                Text(cat.rawValue)
+                                    .font(.caption)
+                                    .foregroundStyle(.gray)
+                            }
+                        }
+                    }
+                    .padding(.bottom, 10)
                 }
                 .chartYAxis {
                     AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { value in
@@ -91,7 +130,6 @@ struct ContentView: View {
                     }
                 }
                 .chartXAxis {
-                    // Dynamic Axis Labels based on selection
                     if selectedTimeRange == "W" {
                         AxisMarks(values: .stride(by: .day)) { _ in
                             AxisValueLabel(format: .dateTime.weekday(.abbreviated), centered: true)
@@ -99,34 +137,26 @@ struct ContentView: View {
                         }
                     } else if selectedTimeRange == "M" {
                         AxisMarks(values: .stride(by: .day)) { value in
-                            // Show fewer labels in Month view to avoid clutter
                             if let date = value.as(Date.self) {
                                 let day = Calendar.current.component(.day, from: date)
-                                if day == 1 || day % 7 == 0 { // Show 1st and every 7th day
+                                if day == 1 || day % 7 == 0 {
                                     AxisValueLabel(format: .dateTime.day(), centered: true)
                                         .foregroundStyle(.gray)
                                 }
                             }
                         }
                     } else {
-                        // For 6M and Y, let Apple decide (usually Months)
                         AxisMarks(values: .automatic) { value in
                             AxisValueLabel(format: .dateTime.month(), centered: true)
                                 .foregroundStyle(.gray)
                         }
                     }
                 }
-                // --- Scroll Logic ---
                 .chartScrollableAxes(.horizontal)
-                
-                // DYNAMIC VISIBLE DOMAIN: This is what makes the Picker work
                 .chartXVisibleDomain(length: currentVisibleInterval)
-                
                 .chartScrollPosition(x: $scrollPosition)
-                
                 .frame(height: 350)
                 .padding(.horizontal, 10)
-                // Disable animation to make the switch between ranges snappy
                 .animation(.none, value: selectedTimeRange)
                 
                 Spacer()
@@ -137,7 +167,6 @@ struct ContentView: View {
         .onAppear {
             scrollToEnd()
         }
-        // When user changes the picker, jump to the most recent data
         .onChange(of: selectedTimeRange) {
             scrollToEnd()
         }
@@ -145,7 +174,6 @@ struct ContentView: View {
     
     // MARK: - Logic Helpers
     
-    // 1. Determine how many seconds visible on screen based on Picker
     var currentVisibleInterval: TimeInterval {
         let oneDay: TimeInterval = 3600 * 24
         switch selectedTimeRange {
@@ -157,9 +185,8 @@ struct ContentView: View {
         }
     }
     
-    // 2. Calculate Average based on visible window
+    // Updated Logic: Calculate Sum of Stack per day, then average the days
     var currentAverage: Double {
-        let calendar = Calendar.current
         let startDate = scrollPosition
         let endDate = startDate.addingTimeInterval(currentVisibleInterval)
         
@@ -168,15 +195,23 @@ struct ContentView: View {
         }
         
         if visibleData.isEmpty { return 0 }
-        let total = visibleData.reduce(0) { $0 + $1.value }
-        return total / Double(visibleData.count)
+        
+        // Group by day to get total stack height per day
+        let groupedByDay = Dictionary(grouping: visibleData) { element in
+            Calendar.current.startOfDay(for: element.date)
+        }
+        
+        let dailyTotals = groupedByDay.values.map { dayPoints in
+            dayPoints.reduce(0) { $0 + $1.value }
+        }
+        
+        let totalSum = dailyTotals.reduce(0, +)
+        return totalSum / Double(dailyTotals.count)
     }
     
-    // 3. Dynamic Date String (e.g., "8–14 Dec" or "Jan-Jun 2025")
     var currentDateRangeString: String {
         let startDate = scrollPosition
         let endDate = startDate.addingTimeInterval(currentVisibleInterval)
-        
         let formatter = DateFormatter()
         
         switch selectedTimeRange {
@@ -186,16 +221,13 @@ struct ContentView: View {
         case "6M", "Y":
             formatter.dateFormat = "MMM yyyy"
             return "\(formatter.string(from: startDate)) – \(formatter.string(from: endDate))"
-        default:
-            return ""
+        default: return ""
         }
     }
     
-    // 4. Scroll Helper
     func scrollToEnd() {
         if let lastDate = data.last?.date {
             let offset = currentVisibleInterval
-            // Scroll so the end of the window hits the last data point
             scrollPosition = lastDate.addingTimeInterval(-offset + (3600*24))
         }
     }
